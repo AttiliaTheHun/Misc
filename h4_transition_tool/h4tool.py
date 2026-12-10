@@ -41,6 +41,9 @@ class FileTab(ttk.Frame):
                    command=self.open_transitions).pack(side="left", padx=4)
         ttk.Button(top, text="Open assets folder...",
                    command=self.open_assets).pack(side="left", padx=4)
+        ttk.Button(top, text="Save patched .h4c as...",
+                    command=lambda: self.app.tabs["Tile"].save_h4c()
+                    ).pack(side="left", padx=4)
         self.info = scrolledtext.ScrolledText(self, font=("Consolas", 10))
         self.info.pack(fill="both", expand=True, padx=4, pady=4)
         ttk.Label(self, text="Blobs (click to select):").pack(anchor="w", padx=4)
@@ -146,7 +149,10 @@ class TileTab(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
+        self._terr_rows = []   # list of dicts: {"frame": ..., "terrain": var, "mask": var, "sub": var}
+        self._road_rows = []
 
+        # ---- navigation row 1 (unchanged) ----
         row1 = ttk.Frame(self); row1.pack(fill="x", padx=4, pady=(4, 0))
         ttk.Label(row1, text="Level:").pack(side="left")
         self.level_var = tk.IntVar(value=0)
@@ -162,44 +168,89 @@ class TileTab(ttk.Frame):
         self.idx_spin.pack(side="left")
         self.idx_spin.bind("<Return>", lambda e: self.show())
         ttk.Button(row1, text="Show", command=self.show).pack(side="left", padx=4)
-        ttk.Button(row1, text="Find mCode...",
-                   command=self.find_mcode).pack(side="left", padx=4)
 
+        # ---- navigation row 2 (unchanged) ----
         row2 = ttk.Frame(self); row2.pack(fill="x", padx=4, pady=(4, 0))
         ttk.Label(row2, text="Frame (r,c):").pack(side="left")
         self.row_var = tk.IntVar(value=1)
         row_spin = ttk.Spinbox(row2, from_=1, to=999, width=4,
-                               textvariable=self.row_var,
-                               command=self.find_by_rc)
+                               textvariable=self.row_var, command=self.find_by_rc)
         row_spin.pack(side="left")
         row_spin.bind("<Return>", lambda e: self.find_by_rc())
         ttk.Label(row2, text=",").pack(side="left")
         self.col_var = tk.IntVar(value=38)
         col_spin = ttk.Spinbox(row2, from_=1, to=999, width=4,
-                               textvariable=self.col_var,
-                               command=self.find_by_rc)
+                               textvariable=self.col_var, command=self.find_by_rc)
         col_spin.pack(side="left")
         col_spin.bind("<Return>", lambda e: self.find_by_rc())
         ttk.Button(row2, text="Go to rc",
                    command=self.find_by_rc).pack(side="left", padx=4)
-
         ttk.Label(row2, text="| Screen (u,v):").pack(side="left", padx=(12, 0))
         self.u_var = tk.IntVar(value=37)
-        u_spin = ttk.Spinbox(row2, from_=-999, to=999, width=4,
-                             textvariable=self.u_var, command=self.find_by_uv)
-        u_spin.pack(side="left")
-        u_spin.bind("<Return>", lambda e: self.find_by_uv())
+        ttk.Spinbox(row2, from_=-999, to=999, width=4,
+                    textvariable=self.u_var, command=self.find_by_uv
+                    ).pack(side="left")
         ttk.Label(row2, text=",").pack(side="left")
         self.v_var = tk.IntVar(value=39)
-        v_spin = ttk.Spinbox(row2, from_=-999, to=999, width=4,
-                             textvariable=self.v_var, command=self.find_by_uv)
-        v_spin.pack(side="left")
-        v_spin.bind("<Return>", lambda e: self.find_by_uv())
+        ttk.Spinbox(row2, from_=-999, to=999, width=4,
+                    textvariable=self.v_var, command=self.find_by_uv
+                    ).pack(side="left")
         ttk.Button(row2, text="Go to uv",
                    command=self.find_by_uv).pack(side="left", padx=4)
 
-        self.text = scrolledtext.ScrolledText(self, font=("Consolas", 10))
+        # ---- description ----
+        self.text = scrolledtext.ScrolledText(self, font=("Consolas", 10),
+                                              height=14)
         self.text.pack(fill="both", expand=True, padx=4, pady=4)
+
+        # ---- patch panel ----
+        patch = ttk.LabelFrame(self, text="Patch this tile")
+        patch.pack(fill="x", padx=4, pady=(0, 4))
+
+        base = ttk.Frame(patch); base.pack(fill="x", padx=4, pady=4)
+        ttk.Label(base, text="Terrain:").pack(side="left")
+        self.p_terrain = tk.StringVar()
+        ttk.Entry(base, textvariable=self.p_terrain, width=8).pack(side="left", padx=2)
+        ttk.Label(base, text="Road:").pack(side="left", padx=(8, 0))
+        self.p_road = tk.StringVar()
+        ttk.Entry(base, textvariable=self.p_road, width=4).pack(side="left", padx=2)
+        ttk.Label(base, text="Cave/stone:").pack(side="left", padx=(8, 0))
+        self.p_cave = tk.StringVar()
+        ttk.Entry(base, textvariable=self.p_cave, width=8).pack(side="left", padx=2)
+        ttk.Label(base, text="unk1:").pack(side="left", padx=(8, 0))
+        self.p_unk1 = tk.StringVar()
+        ttk.Entry(base, textvariable=self.p_unk1, width=6).pack(side="left", padx=2)
+        ttk.Label(base, text="unk2:").pack(side="left", padx=(8, 0))
+        self.p_unk2 = tk.StringVar()
+        ttk.Entry(base, textvariable=self.p_unk2, width=6).pack(side="left", padx=2)
+        ttk.Label(base, text="(hex, e.g. 0101)").pack(side="left", padx=(4, 0))
+
+        # ---- terrain overlaps ----
+        terr_box = ttk.LabelFrame(patch, text="Terrain overlaps")
+        terr_box.pack(fill="x", padx=4, pady=2)
+        self.terr_box = terr_box
+        ttk.Button(terr_box, text="+ Add overlap",
+                   command=self.add_terr_row).pack(anchor="w", padx=4, pady=2)
+
+        # ---- road overlaps ----
+        road_box = ttk.LabelFrame(patch, text="Road overlaps")
+        road_box.pack(fill="x", padx=4, pady=2)
+        self.road_box = road_box
+        ttk.Button(road_box, text="+ Add road overlap",
+                   command=self.add_road_row).pack(anchor="w", padx=4, pady=2)
+
+        # ---- actions ----
+        actions = ttk.Frame(patch); actions.pack(fill="x", padx=4, pady=4)
+        ttk.Button(actions, text="Apply patch",
+                   command=self.apply_patch).pack(side="left")
+        ttk.Button(actions, text="Revert to file",
+                   command=self.revert).pack(side="left", padx=4)
+        ttk.Button(actions, text="Save .h4c as...",
+                   command=self.save_h4c).pack(side="left", padx=4)
+        self.status = ttk.Label(actions, text="", foreground="#888")
+        self.status.pack(side="left", padx=12)
+
+    # ---------- navigation ----------
 
     def update_range(self):
         if self.app.map:
@@ -213,12 +264,14 @@ class TileTab(ttk.Frame):
             self._set(f"invalid level {lvl}"); return
         if not (0 <= idx < len(self.app.map.levels[lvl])):
             self._set(f"invalid tile index {idx}"); return
+        t = self.app.map.levels[lvl][idx]
         rc = core.tile_rc(idx, self.app.map.grid_size)
         self._set(self.app.map.describe_tile(lvl, idx))
         if rc:
             self.row_var.set(rc[0]); self.col_var.set(rc[1])
             u, v = core.tile_uv(rc[0], rc[1])
             self.u_var.set(u); self.v_var.set(v)
+        self._load_tile_into_panel(t)
 
     def find_by_rc(self):
         if self.app.map is None: return
@@ -226,57 +279,405 @@ class TileTab(ttk.Frame):
         idx = core.rc_to_index(row, col, self.app.map.grid_size)
         if idx is None:
             self._set(f"No valid tile at frame ({row}, {col})"); return
-        if not (0 <= idx < self.app.map.num_tiles):
-            self._set(f"Index {idx} out of range"); return
-        self.idx_var.set(idx)
-        self.show()
+        self.idx_var.set(idx); self.show()
 
     def find_by_uv(self):
         if self.app.map is None: return
         u, v = self.u_var.get(), self.v_var.get()
         rc = core.uv_to_rc(u, v)
         if rc is None:
-            self._set(f"No tile at screen ({u}, {v}) "
-                      f"(u+v must be even)"); return
-        self.row_var.set(rc[0]); self.col_var.set(rc[1])
-        self.find_by_rc()
+            self._set(f"No tile at screen ({u}, {v}) (u+v must be even)")
+            return
+        self.row_var.set(rc[0]); self.col_var.set(rc[1]); self.find_by_rc()
+
+    def goto(self, level, index):
+        """Called by Grid tab when opening a tile for editing."""
+        self.level_var.set(level)
+        self.idx_var.set(index)
+        self.show()
 
     def _set(self, s):
         self.text.delete("1.0", "end")
         self.text.insert("end", s)
 
-    def find_mcode(self):
-        if self.app.map is None: return
-        dlg = tk.Toplevel(self); dlg.title("Find mCode")
-        ttk.Label(dlg, text="mCode (base-4 digits, e.g. 1003):").grid(
-            row=0, column=0, padx=6, pady=6)
-        ent = ttk.Entry(dlg); ent.grid(row=0, column=1, padx=6, pady=6)
-        out = scrolledtext.ScrolledText(dlg, height=20, width=80,
-                                        font=("Consolas", 10))
-        out.grid(row=2, column=0, columnspan=2, padx=6, pady=6)
-        def go():
-            try: m = core.mcode_to_short(int(ent.get()))
+    # ---------- patch panel ----------
+
+    def _load_tile_into_panel(self, t):
+        self.p_terrain.set(f"{t['terrain']:04x}")
+        self.p_road.set(f"{t['road']:02x}")
+        self.p_cave.set(f"{t['cave_stone']:04x}")
+        self.p_unk1.set(f"{t.get('unk1', 0):04x}")
+        self.p_unk2.set(f"{t.get('unk2', 8):04x}")
+
+        # Clear existing rows
+        for row in self._terr_rows + self._road_rows:
+            row["frame"].destroy()
+        self._terr_rows.clear(); self._road_rows.clear()
+
+        for tc, mc, sb in t.get("terrain_intersections", []):
+            self._add_terr_row(tc, mc, sb)
+        for rc, mc, sb in t.get("road_intersections", []):
+            self._add_road_row(rc, mc, sb)
+
+    def add_terr_row(self):
+        self._add_terr_row(0x0001, 0x0000, 0x00)
+
+    def _add_terr_row(self, tc, mc, sb):
+        f = ttk.Frame(self.terr_box)
+        f.pack(fill="x", padx=4, pady=1)
+        ttk.Label(f, text="terrain").pack(side="left")
+        terr = tk.StringVar(value=f"{tc:04x}")
+        ttk.Entry(f, textvariable=terr, width=8).pack(side="left", padx=2)
+        ttk.Label(f, text="mask").pack(side="left")
+        mask = tk.StringVar(value=f"{mc:04x}")
+        ttk.Entry(f, textvariable=mask, width=8).pack(side="left", padx=2)
+        ttk.Label(f, text="sub").pack(side="left")
+        sub = tk.StringVar(value=f"{sb:02x}")
+        ttk.Entry(f, textvariable=sub, width=4).pack(side="left", padx=2)
+        row = {"frame": f, "terrain": terr, "mask": mask, "sub": sub}
+        self._terr_rows.append(row)
+        ttk.Button(f, text="x",
+                   command=lambda r=row, box="terr": self._remove_row(r, box)
+                   ).pack(side="left", padx=2)
+
+    def add_road_row(self):
+        self._add_road_row(0x02, 0x0000, 0x0a)
+
+    def _add_road_row(self, rc, mc, sb):
+        f = ttk.Frame(self.road_box)
+        f.pack(fill="x", padx=4, pady=1)
+        ttk.Label(f, text="road").pack(side="left")
+        road = tk.StringVar(value=f"{rc:02x}")
+        ttk.Entry(f, textvariable=road, width=4).pack(side="left", padx=2)
+        ttk.Label(f, text="mask").pack(side="left")
+        mask = tk.StringVar(value=f"{mc:04x}")
+        ttk.Entry(f, textvariable=mask, width=8).pack(side="left", padx=2)
+        ttk.Label(f, text="sub").pack(side="left")
+        sub = tk.StringVar(value=f"{sb:02x}")
+        ttk.Entry(f, textvariable=sub, width=4).pack(side="left", padx=2)
+        row = {"frame": f, "road": road, "mask": mask, "sub": sub}
+        self._road_rows.append(row)
+        ttk.Button(f, text="x",
+                   command=lambda r=row, box="road": self._remove_row(r, box)
+                   ).pack(side="left", padx=2)
+
+    def _remove_row(self, row, box):
+        row["frame"].destroy()
+        if box == "terr":
+            self._terr_rows.remove(row)
+        else:
+            self._road_rows.remove(row)
+
+    def _read_patch(self):
+        """Read the panel fields into a patch dict. Free-form; bad hex → error."""
+        def h(s): return int(s, 16)
+        patch = {
+            "terrain": h(self.p_terrain.get()),
+            "road": h(self.p_road.get()),
+            "cave_stone": h(self.p_cave.get()),
+            "unk1": h(self.p_unk1.get()),
+            "unk2": h(self.p_unk2.get()),
+            "terrain_intersections": [
+                (h(r["terrain"].get()), h(r["mask"].get()), h(r["sub"].get()))
+                for r in self._terr_rows
+            ],
+            "road_intersections": [
+                (h(r["road"].get()), h(r["mask"].get()), h(r["sub"].get()))
+                for r in self._road_rows
+            ],
+        }
+        return patch
+
+    def apply_patch(self):
+        if self.app.map is None:
+            self.status.configure(text="no map loaded"); return
+        lvl, idx = self.level_var.get(), self.idx_var.get()
+        try:
+            patch = self._read_patch()
+            new_map = core.patch_and_reparse(self.app.map, [(lvl, idx, patch)])
+        except Exception as e:
+            self.status.configure(text=f"error: {e}"); return
+        self.app.map = new_map
+        if self.app.blob is not None:
+            self.app.blob.map = new_map
+        self.tabs_refresh()
+        self.status.configure(text=f"patched L{lvl} idx={idx}")
+
+    def revert(self):
+        if not (self.app.h4c and self.app.blob):
+            self.status.configure(text="no file to revert to"); return
+        try:
+            idx = self.app.h4c.blobs.index(self.app.blob)
+            fresh = core.H4CFile(self.app.h4c.path)
+            self.app.h4c = fresh
+            self.app.select_blob(idx)
+        except Exception as e:
+            self.status.configure(text=f"error: {e}"); return
+        self.status.configure(text="reloaded from file")
+
+    def save_h4c(self):
+        if not (self.app.h4c and self.app.map):
+            self.status.configure(text="no map to save"); return
+        if len(self.app.h4c.blobs) != 1:
+            # For campaigns we'd need to update size fields; skip for now.
+            self.status.configure(
+                text="only single-blob files can be saved safely")
+            return
+        path = filedialog.asksaveasfilename(
+            defaultextension=".h4c",
+            filetypes=[("H4 map", "*.h4c"), ("All files", "*.*")])
+        if not path: return
+        try:
+            core.write_h4c(self.app.h4c, 0, self.app.map.data, path)
+        except Exception as e:
+            self.status.configure(text=f"save error: {e}"); return
+        self.status.configure(text=f"saved {path}")
+
+    def tabs_refresh(self):
+        """Refresh views that depend on the map."""
+        self.show()
+        if hasattr(self.app.tabs.get("Grid"), "recenter"):
+            self.app.tabs["Grid"].recenter()
+        self.app.tabs["Console"].refresh_namespace()
+
+# ================================================================ Sweep Dialog
+# ================================================================ Sweep Dialog
+
+class SweepDialog(tk.Toplevel):
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self.title("Generate Sweep Test Map")
+        self.geometry("450x380")
+        self.resizable(False, False)
+        
+        self.transient(parent)
+        self.grab_set()
+
+        frm = ttk.Frame(self, padding=10)
+        frm.pack(fill="both", expand=True)
+
+        self.var_terrain = tk.StringVar(value="0101")
+        self.var_intruder = tk.StringVar(value="000e")
+        
+        self.var_row = tk.IntVar(value=38)
+        self.var_col = tk.IntVar(value=20)  
+        
+        self.var_rows = tk.IntVar(value=10)
+        self.var_cols = tk.IntVar(value=9)
+        
+        self.var_sweep = tk.StringVar(value="sub")
+        self.var_fixed = tk.StringVar(value="000f") 
+        self.var_start = tk.StringVar(value="00")
+        self.var_end = tk.StringVar(value="13")
+        
+        # Hardcoded safe masks from the map dump
+        self.safe_masks = [
+            0x0010, 0x0013, 0x0014, 0x0015, 0x0018, 0x0019, 0x001d, 0x001f, 
+            0x0022, 0x0026, 0x0027, 0x0032, 0x0033, 0x0034, 0x0041, 0x0042, 
+            0x0043, 0x0044, 0x0048, 0x004a, 0x004c, 0x0050, 0x0053, 0x0055,
+            0x005a, 0x005e, 0x0061, 0x0065, 0x0067, 0x0068, 0x0069, 0x006a, 
+            0x006b, 0x006d, 0x006e, 0x0070, 0x0071, 0x0072, 0x0073, 0x0074, 
+            0x0075, 0x0076, 0x0077, 0x0079, 0x007a
+        ]
+
+        self.var_mode = tk.StringVar(value="raw") # "raw", "safe_masks"
+
+        # --- Layout ---
+        ttk.Label(frm, text="Base Terrain (hex):").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Entry(frm, textvariable=self.var_terrain, width=10).grid(row=0, column=1, sticky="w")
+        
+        ttk.Label(frm, text="Intruder Terrain (hex):").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Entry(frm, textvariable=self.var_intruder, width=10).grid(row=1, column=1, sticky="w")
+
+        ttk.Label(frm, text="Top-Left Position (r,c):").grid(row=2, column=0, sticky="w", pady=2)
+        pos_frm = ttk.Frame(frm)
+        pos_frm.grid(row=2, column=1, sticky="w")
+        ttk.Spinbox(pos_frm, from_=1, to=999, width=4, textvariable=self.var_row).pack(side="left")
+        ttk.Label(pos_frm, text=",").pack(side="left", padx=2)
+        ttk.Spinbox(pos_frm, from_=1, to=999, width=4, textvariable=self.var_col).pack(side="left")
+
+        ttk.Separator(frm, orient="horizontal").grid(row=3, column=0, columnspan=2, sticky="ew", pady=10)
+
+        ttk.Label(frm, text="Grid Size (Rows x Cols):").grid(row=4, column=0, sticky="w", pady=2)
+        grid_frm = ttk.Frame(frm)
+        grid_frm.grid(row=4, column=1, sticky="w")
+        ttk.Spinbox(grid_frm, from_=1, to=20, width=4, textvariable=self.var_rows).pack(side="left")
+        ttk.Label(grid_frm, text="x").pack(side="left", padx=4)
+        ttk.Spinbox(grid_frm, from_=1, to=20, width=4, textvariable=self.var_cols).pack(side="left")
+
+        ttk.Label(frm, text="Sweep Mode:").grid(row=5, column=0, sticky="w", pady=2)
+        mode_frm = ttk.Frame(frm)
+        mode_frm.grid(row=5, column=1, sticky="w")
+        ttk.Radiobutton(mode_frm, text="Raw Hex Range", variable=self.var_mode, value="raw", command=self._update_ui).pack(side="left")
+        ttk.Radiobutton(mode_frm, text="All 45 Safe Masks", variable=self.var_mode, value="safe_masks", command=self._update_ui).pack(side="left")
+
+        self.lbl_sweep = ttk.Label(frm, text="Sweep Axis:")
+        self.lbl_sweep.grid(row=7, column=0, sticky="w", pady=2)
+        self.sweep_frm = ttk.Frame(frm)
+        self.sweep_frm.grid(row=7, column=1, sticky="w")
+        ttk.Radiobutton(self.sweep_frm, text="Columns", variable=self.var_sweep, value="sub", command=self._update_ui).pack(side="left")
+        ttk.Radiobutton(self.sweep_frm, text="Rows", variable=self.var_sweep, value="mask", command=self._update_ui).pack(side="left")
+
+        self.lbl_fixed = ttk.Label(frm, text="Fixed Mask (hex):")
+        self.lbl_fixed.grid(row=8, column=0, sticky="w", pady=2)
+        ttk.Entry(frm, textvariable=self.var_fixed, width=10).grid(row=8, column=1, sticky="w")
+
+        self.lbl_range = ttk.Label(frm, text="Sweep Range (hex):")
+        self.lbl_range.grid(row=9, column=0, sticky="w", pady=2)
+        self.range_frm = ttk.Frame(frm)
+        self.range_frm.grid(row=9, column=1, sticky="w")
+        ttk.Entry(self.range_frm, textvariable=self.var_start, width=4).pack(side="left")
+        ttk.Label(self.range_frm, text="to").pack(side="left", padx=4)
+        ttk.Entry(self.range_frm, textvariable=self.var_end, width=4).pack(side="left")
+
+        ttk.Separator(frm, orient="horizontal").grid(row=10, column=0, columnspan=2, sticky="ew", pady=10)
+
+        btn_frm = ttk.Frame(frm)
+        btn_frm.grid(row=11, column=0, columnspan=2, sticky="e")
+        ttk.Button(btn_frm, text="Cancel", command=self.destroy).pack(side="left", padx=4)
+        ttk.Button(btn_frm, text="Generate & Save...", command=self._generate).pack(side="left")
+
+        self._update_ui()
+
+    def _update_ui(self):
+        if self.var_mode.get() == "safe_masks":
+            self.lbl_sweep.grid_remove()
+            self.sweep_frm.grid_remove()
+            self.lbl_fixed.grid_remove()
+            self.lbl_range.grid_remove()
+            self.range_frm.grid_remove()
+        else:
+            self.lbl_sweep.grid()
+            self.sweep_frm.grid()
+            self.lbl_fixed.grid()
+            self.lbl_range.grid()
+            self.range_frm.grid()
+            
+            if self.var_sweep.get() == "sub":
+                self.lbl_fixed.configure(text="Fixed Mask (hex):")
+            else:
+                self.lbl_fixed.configure(text="Fixed Sub (hex):")
+
+    def _generate(self):
+        if not self.app.map:
+            messagebox.showerror("Error", "No map loaded.", parent=self)
+            return
+
+        try:
+            base_t = int(self.var_terrain.get(), 16)
+            intr_t = int(self.var_intruder.get(), 16)
+            r = self.var_row.get()
+            c = self.var_col.get()
+            n_rows = self.var_rows.get()
+            n_cols = self.var_cols.get()
+        except ValueError as e:
+            messagebox.showerror("Error", f"Invalid terrain hex: {e}", parent=self)
+            return
+
+        patches = []
+        
+        if self.var_mode.get() == "safe_masks":
+            # Sweep through the safe masks, mapping them to the grid
+            total = n_rows * n_cols
+            masks = self.safe_masks[:total]
+            while len(masks) < total:
+                masks.append(0) # pad with empty
+                
+            for y in range(n_rows):
+                for x in range(n_cols):
+                    tc = c + x
+                    tr = r + y
+                    idx = core.rc_to_index(tr, tc, self.app.map.grid_size)
+                    if idx is None: continue
+                    
+                    m = masks[y * n_cols + x]
+                    s = (y * n_cols + x) % 20
+                    
+                    tile = {
+                        "terrain": base_t, "road": 0, "cave_stone": 0,
+                        "unk1": 0, "unk2": 8,
+                        "terrain_intersections": [(intr_t, m, s)],
+                        "road_intersections": []
+                    }
+                    patches.append((0, idx, tile))
+
+        else:
+            try:
+                fixed = int(self.var_fixed.get(), 16)
+                start_v = int(self.var_start.get(), 16)
+                end_v = int(self.var_end.get(), 16)
+            except ValueError as e:
+                messagebox.showerror("Error", f"Invalid hex value: {e}", parent=self)
+                return
+
+            if start_v > end_v:
+                messagebox.showerror("Error", "Start must be <= End.", parent=self)
+                return
+
+            val_range = list(range(start_v, end_v + 1))
+            
+            if self.var_sweep.get() == "sub":
+                if len(val_range) < n_cols:
+                    messagebox.showerror("Error", "Sweep range is shorter than columns.")
+                    return
+                sweep_vals = val_range[:n_cols]
+            else:
+                if len(val_range) < n_rows:
+                    messagebox.showerror("Error", "Sweep range is shorter than rows.")
+                    return
+                sweep_vals = val_range[:n_rows]
+
+            for y in range(n_rows):
+                for x in range(n_cols):
+                    tc = c + x
+                    tr = r + y
+                    idx = core.rc_to_index(tr, tc, self.app.map.grid_size)
+                    if idx is None: continue
+
+                    if self.var_sweep.get() == "sub":
+                        mask = fixed
+                        sub = sweep_vals[x]
+                    else:
+                        mask = sweep_vals[y]
+                        sub = fixed
+
+                    tile = {
+                        "terrain": base_t, "road": 0, "cave_stone": 0,
+                        "unk1": 0, "unk2": 8,
+                        "terrain_intersections": [(intr_t, mask, sub)],
+                        "road_intersections": []
+                    }
+                    patches.append((0, idx, tile))
+
+        try:
+            new_map = core.patch_and_reparse(self.app.map, patches)
+            self.app.map = new_map
+            if self.app.blob is not None:
+                self.app.blob.map = new_map
+        except Exception as e:
+            messagebox.showerror("Error", f"Patch failed: {e}", parent=self)
+            return
+
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save Sweep Map",
+            defaultextension=".h4c",
+            filetypes=[("H4 map", "*.h4c"), ("All files", "*.*")]
+        )
+        
+        if path:
+            try:
+                core.write_h4c(self.app.h4c, 0, self.app.map.data, path)
+                messagebox.showinfo("Success", f"Saved to {path}", parent=self)
+                self.destroy()
             except Exception as e:
-                out.insert("end", f"bad mcode: {e}\n"); return
-            out.delete("1.0", "end")
-            found = 0
-            for lvl, tiles in enumerate(self.app.map.levels):
-                for t in tiles:
-                    for tc, mc, sb in t["terrain_intersections"]:
-                        if mc == m:
-                            rc = core.tile_rc(t["index"],
-                                             self.app.map.grid_size)
-                            out.insert("end",
-                                f"L{lvl} idx={t['index']} "
-                                f"rc={rc}  base=0x{t['terrain']:04x}  "
-                                f"intr=0x{tc:04x}  sub=0x{sb:02x}\n")
-                            found += 1
-            out.insert("end", f"\n{found} matches.\n")
-        ent.bind("<Return>", lambda e: go())
-        ttk.Button(dlg, text="Search", command=go).grid(
-            row=1, column=0, columnspan=2, pady=4)
-
-
+                messagebox.showerror("Error", f"Could not save: {e}", parent=self)
+        else:
+            self.app.tabs["Tile"].show()
+            self.app.tabs["Grid"].recenter()
+            self.app.tabs["Console"].refresh_namespace()
+            self.destroy()
 # ================================================================ Grid tab
 
 class GridTab(ttk.Frame):
@@ -432,6 +833,9 @@ class GridTab(ttk.Frame):
                    command=self.show_interpretations).pack(side="left",
                                                            padx=(12, 0))
 
+        ttk.Button(row2, text="Generate Sweep...",
+                   command=self.open_sweep_dialog).pack(side="left", padx=(12, 0))
+
         ttk.Label(self, text="Left-click: next terrain.  Right-click: previous. "
                              "Orange outline = real tile from the map.",
                   foreground="#666").pack(anchor="w", padx=6)
@@ -440,9 +844,52 @@ class GridTab(ttk.Frame):
         self.canvas = tk.Canvas(self, bg="#1a1a1a")
         self.canvas.pack(fill="both", expand=True, padx=4, pady=4)
         self.canvas.bind("<Button-1>", lambda e: self.on_click(e, +1))
-        self.canvas.bind("<Button-3>", lambda e: self.on_click(e, -1))
+        self.canvas.bind("<Button-3>", self._on_right_click)
         self.canvas.bind("<Configure>", lambda e: self._recenter())
+        self._context_tile = None   # (lx, ly)
 
+    def _on_right_click(self, e):
+        hit = self._tile_at(e.x, e.y)
+        if hit is None:
+            return
+        self._context_tile = hit
+        lx, ly = hit
+        tile = self.grid[ly][lx]
+        m = tk.Menu(self, tearoff=0)
+        m.add_command(label="Next terrain",
+                    command=lambda: self._cycle_tile(hit, +1))
+        m.add_command(label="Previous terrain",
+                    command=lambda: self._cycle_tile(hit, -1))
+        m.add_separator()
+        if tile.get("index") is not None:
+            m.add_command(label="Open in Tile tab",
+                        command=lambda: self._open_in_tile_tab(tile))
+        m.add_command(label="Save .h4c as...",
+                    command=lambda: self.app.tabs["Tile"].save_h4c())
+        m.tk_popup(e.x_root, e.y_root)
+
+    def _tile_at(self, px, py):
+        for ly in range(self.H):
+            for lx in range(self.W):
+                cx, cy = self.iso(lx, ly)
+                if self.inside(px, py, cx, cy):
+                    return lx, ly
+        return None
+
+    def _cycle_tile(self, hit, delta):
+        lx, ly = hit
+        cur = self.grid[ly][lx]["terrain"]
+        try: i = self.PALETTE.index(cur)
+        except ValueError: i = 0
+        self.grid[ly][lx]["terrain"] = self.PALETTE[
+            (i + delta) % len(self.PALETTE)]
+        self._recompute_overlays()
+        self.redraw()
+
+    def _open_in_tile_tab(self, tile):
+        t = self.app.tabs["Tile"]
+        t.goto(0, tile["index"])   # assume level 0
+        self.app.nb.select(t)
     # -- geometry -------------------------------------------------------------
 
     @property
@@ -654,6 +1101,12 @@ class GridTab(ttk.Frame):
         ttk.Button(ctrl, text="Render",
                    command=render_all).pack(side="left", padx=4)
         render_all()
+
+    def open_sweep_dialog(self):
+        if not self.app.map:
+            messagebox.showinfo("No map", "Load a map first.")
+            return
+        SweepDialog(self, self.app)
 
 # ================================================================ Console tab
 

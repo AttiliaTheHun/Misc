@@ -392,7 +392,26 @@ class H4CFile:
             self.raw = f.read()
         self.path = path
         self.magic = self.raw[:10]
-        self.is_campaign = self.magic == b"H4CAMPAIGN"
+        self.has_campaign_magic = self.magic == b"H4CAMPAIGN"
+
+        # Real distinction: the byte at offset 14 (after magic + version int).
+        # 00 = single scenario (campaign header is just magic + version + 00),
+        # 01 = campaign with properties.
+        self.header_kind = "unknown"
+        self.header_is_campaign = None
+        if self.has_campaign_magic and len(self.raw) >= 15:
+            b = self.raw[14]
+            if b == 0:
+                self.header_kind = "single"
+                self.header_is_campaign = False
+            elif b == 1:
+                self.header_kind = "campaign"
+                self.header_is_campaign = True
+
+        # Backward-compat: old callers used is_campaign; make it reflect the
+        # header byte, not the magic.  For files without the magic, False.
+        self.is_campaign = bool(self.header_is_campaign)
+
         self.blobs = self._find_gzip_blobs()
 
     def _find_gzip_blobs(self):
@@ -416,11 +435,13 @@ class H4CFile:
 
     def summary(self):
         lines = [
-            f"File:      {self.path}",
-            f"Size:      {len(self.raw)} bytes",
-            f"Magic:     {self.magic!r}",
-            f"Type:      {'campaign' if self.is_campaign else 'single scenario'}",
-            f"Map blobs: {len(self.blobs)}",
+            f"File:        {self.path}",
+            f"Size:        {len(self.raw)} bytes",
+            f"Magic:       {self.magic!r}",
+            f"Header kind: {self.header_kind}"
+            + (f" (is_campaign={self.header_is_campaign})"
+            if self.header_is_campaign is not None else ""),
+            f"Map blobs:   {len(self.blobs)}",
         ]
         for idx, b in enumerate(self.blobs):
             m = b.map
@@ -442,18 +463,38 @@ class H4CFile:
 # ---------------------------------------------------------------- map parser
 
 class H4Map:
-    MAGIC = b"\x1d\x00\x02\x00"
+    # Recognised magic prefixes and where to find the size code.
+    # (magic_len, size_offset, name)
+    FORMATS = [
+        (b"\x1d\x00\x02\x00", 4, "v2"),   # magic + version 2, size at 4
+        (b"\x1d\x00\x01\x00", 4, "v1"),   # magic + version 1, size at 4 (assumed)
+        (b"\x1d\x00\x00\x00", 4, "v0"),   # magic + version 0, size at 4 (assumed)
+        (b"\x1b\x00",         2, "old"),  # old magic, size at 2
+    ]
 
     def __init__(self, data, terrain_offset=None):
         self.data = data
-        if data[:4] != self.MAGIC:
-            raise ValueError(f"bad map magic: {data[:4].hex()}")
-        self.size_code = struct.unpack_from("<H", data, 4)[0]
+        fmt = None
+        for prefix, size_off, name in self.FORMATS:
+            if data[:len(prefix)] == prefix:
+                fmt = (prefix, size_off, name)
+                break
+        if fmt is None:
+            raise ValueError(f"unrecognised map magic: {data[:4].hex()}")
+        prefix, size_off, self.format_name = fmt
+        self.format_prefix = prefix
+
+        self.size_code = struct.unpack_from("<H", data, size_off)[0]
         if self.size_code not in SIZE_TABLE:
-            raise ValueError(f"unknown size code 0x{self.size_code:04x}")
+            raise ValueError(
+                f"unknown size code 0x{self.size_code:04x} "
+                f"at offset {size_off} (format {self.format_name})")
         self.grid_size = SIZE_TABLE[self.size_code]
-        self.num_levels = data[6]
-        self.header_unknown = data[7:11]
+
+        # Level count and unknown bytes come right after the size.
+        lvl_off = size_off + 2
+        self.num_levels = data[lvl_off]
+        self.header_unknown = data[lvl_off + 1:lvl_off + 5]
         self.num_tiles = (self.grid_size + 2) * (self.grid_size // 2)
 
         self.levels = []
@@ -617,6 +658,124 @@ class TransitionFile:
                 on if (row[b_] >> bit) & 1 else off
                 for b_ in range(width_bytes) for bit in range(8)))
         return "\n".join(out)
+
+    def get_packed_masks(self):
+        """Returns a sorted list of all unique mask shorts used across all definitions."""
+        masks = set()
+        for d in self.definitions.values():
+            for mcode in d["mcode_order"]:
+                masks.add(mcode_to_short(mcode))
+        return sorted(list(masks))
+
+# ---------------------------------------------------------------- tile patching
+
+def serialize_tile(t):
+    """
+    Serialise a tile dict into the on-disk byte format.
+    Inverse of H4Map._read_tile_at.  Free-form: no validation beyond the
+    fixed field widths (uint16 terrain, uint8 road, uint16 cave, uint16 unk1,
+    uint16 unk2, uint8 n_terrain, per-overlap uint16+uint16+uint8,
+    uint8 n_road, per-overlap uint8+uint16+uint8).
+    """
+    out = bytearray()
+    out += struct.pack("<H", t["terrain"] & 0xFFFF)
+    out.append(t["road"] & 0xFF)
+    out += struct.pack("<H", t["cave_stone"] & 0xFFFF)
+    out += struct.pack("<H", t.get("unk1", 0) & 0xFFFF)
+    out += struct.pack("<H", t.get("unk2", 0x0008) & 0xFFFF)
+    terr = t.get("terrain_intersections", [])
+    out.append(len(terr) & 0xFF)
+    for tc, mc, sb in terr:
+        out += struct.pack("<H", tc & 0xFFFF)
+        out += struct.pack("<H", mc & 0xFFFF)
+        out.append(sb & 0xFF)
+    road = t.get("road_intersections", [])
+    out.append(len(road) & 0xFF)
+    for rc, mc, sb in road:
+        out.append(rc & 0xFF)
+        out += struct.pack("<H", mc & 0xFFFF)
+        out.append(sb & 0xFF)
+    return bytes(out)
+
+
+def rebuild_payload(map_obj, patches):
+    """
+    Given an H4Map and a list of (level, tile_index, patch_dict) patches,
+    return a new payload bytes object with those tiles replaced.
+
+    `patch_dict` is merged into the existing tile dict (so you can patch
+    just one field).  All other bytes (header, unpatched tiles, elevation,
+    trailer) are preserved verbatim.
+
+    Raises ValueError on malformed input, out-of-range indices, or if the
+    map did not parse fully (can't safely rebuild in that case).
+    """
+    if map_obj.elevation_start is None:
+        raise ValueError("map did not parse fully; cannot rebuild payload")
+    if not patches:
+        return map_obj.data
+
+    by_level = {}
+    for entry in patches:
+        lvl, idx, patch = entry
+        if not (0 <= lvl < len(map_obj.levels)):
+            raise ValueError(f"level {lvl} not present in map")
+        if not (0 <= idx < len(map_obj.levels[lvl])):
+            raise ValueError(f"tile index {idx} out of range on level {lvl}")
+        by_level.setdefault(lvl, {})[idx] = patch
+
+    parts = [map_obj.data[:map_obj.terrain_start]]
+    for lvl in range(len(map_obj.levels)):
+        patches_here = by_level.get(lvl, {})
+        for idx, old in enumerate(map_obj.levels[lvl]):
+            if idx in patches_here:
+                merged = dict(old)
+                merged.update(patches_here[idx])
+                parts.append(serialize_tile(merged))
+            else:
+                parts.append(map_obj.data[old["offset"]:
+                                          old["offset"] + old["length"]])
+    parts.append(map_obj.data[map_obj.elevation_start:])
+    return b"".join(parts)
+
+
+def patch_and_reparse(map_obj, patches):
+    """
+    Rebuild the payload with `patches`, then re-parse it.  Returns a new
+    H4Map with consistent offsets, so you can patch again immediately.
+    """
+    new_payload = rebuild_payload(map_obj, patches)
+    new_map = H4Map(new_payload)
+    return new_map
+
+
+def write_h4c(h4c, blob_index, new_payload, out_path):
+    """
+    Write a copy of `h4c.path` to `out_path`, replacing the payload of
+    blob `blob_index` with `new_payload` (recompressed).
+
+    The campaign header (if any) and any other blobs are copied verbatim.
+    For multi-blob campaigns, the per-map size fields in the campaign
+    header are NOT updated — patch single-scenario files (1 blob) to be safe.
+    """
+    raw = h4c.raw
+    if not (0 <= blob_index < len(h4c.blobs)):
+        raise ValueError(f"blob index {blob_index} out of range")
+    blob = h4c.blobs[blob_index]
+    start = blob.offset
+    end = start + blob.length
+    compressed = zlib.compress(new_payload, 9)
+    # Match the original gzip framing (header with mtime=0, OS byte, etc.)
+    # zlib.compress produces a zlib stream (78 9c ...), not gzip. Wrap it.
+    import gzip, io
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0, compresslevel=9) as gz:
+        gz.write(new_payload)
+    compressed = buf.getvalue()
+    new_raw = raw[:start] + compressed + raw[end:]
+    with open(out_path, "wb") as f:
+        f.write(new_raw)
+    return out_path
 
 # ---------------------------------------------------------------- batch helpers
 

@@ -165,6 +165,26 @@ def mask_sub(rows):
         print(f"    0x{s:02x}  {c:6d}  {bar}")
 
 
+def mask_stability(rows):
+    header("Sub vocabulary stability per mask")
+    per_mask_per_map = defaultdict(lambda: defaultdict(set))
+    for r in rows:
+        if r["kind"] != "terrain":
+            continue
+        per_mask_per_map[r["mask"]][r["map_path"]].add(r["sub"])
+    # For the 20 most common masks
+    common = sorted(per_mask_per_map.items(),
+                    key=lambda kv: len(kv[1]), reverse=True)[:20]
+    for mask, by_map in common:
+        sets = [frozenset(s) for s in by_map.values()]
+        union = frozenset().union(*sets)
+        intersection = frozenset(sets[0]).intersection(*sets[1:]) \
+            if len(sets) > 1 else sets[0]
+        stable = (union == intersection)
+        print(f"  mask=0x{mask:04x}  "
+              f"{len(by_map)} maps  union={sorted(union)}  "
+              f"{'STABLE' if stable else 'varies'}")
+
 # ---------------------------------------------------------------- pairs
 
 def pairs(rows):
@@ -237,6 +257,33 @@ def pairs(rows):
         print(f"    {core.TERRAIN_NAMES.get(b, hex(b)):>22s} -> "
               f"{core.TERRAIN_NAMES.get(c, hex(c)):>22s}  subs="
               f"{[f'0x{s:02x}' for s in sorted(subs)]}")
+
+def pair_shapes(rows, top_n=20):
+    header("Per-pair (mask, sub) shape vocabulary")
+    per_pair = defaultdict(Counter)
+    for r in rows:
+        if r["kind"] != "terrain":
+            continue
+        key = (r["base_terrain"], r["code"])
+        per_pair[key][(r["mask"], r["sub"])] += 1
+    # Rank by total row count
+    ranked = sorted(per_pair.items(),
+                    key=lambda kv: sum(kv[1].values()), reverse=True)[:top_n]
+    for (b, c), combos in ranked:
+        subs = sorted({s for (_m, s) in combos})
+        masks = sorted({m for (m, _s) in combos})
+        print(f"\n  {core.TERRAIN_NAMES.get(b, hex(b)):>20s} -> "
+              f"{core.TERRAIN_NAMES.get(c, hex(c)):>20s}")
+        print(f"    rows={sum(combos.values())}  "
+              f"{len(masks)} masks  {len(subs)} subs  "
+              f"{len(combos)} (mask,sub) pairs")
+        print(f"    subs: {[f'0x{s:02x}' for s in subs]}")
+        # How many subs per mask?
+        mask_subs = defaultdict(set)
+        for (m, s) in combos:
+            mask_subs[m].add(s)
+        counts = Counter(len(v) for v in mask_subs.values())
+        print(f"    masks grouped by #subs: {dict(counts)}")
 
 
 # ---------------------------------------------------------------- road vs terrain
@@ -401,7 +448,9 @@ def main():
     ap.add_argument("csv", help="Path to h4dump.csv")
     ap.add_argument("--overview", action="store_true")
     ap.add_argument("--mask-sub", action="store_true")
+    ap.add_argument("--mask-stability", action="store_true")
     ap.add_argument("--pairs", action="store_true")
+    ap.add_argument("--pair-shapes", action="store_true")
     ap.add_argument("--road-vs-terrain", action="store_true")
     ap.add_argument("--quadrants", action="store_true")
     ap.add_argument("--layer", action="store_true")
@@ -420,7 +469,9 @@ def main():
     modes = {
         "overview": args.overview,
         "mask_sub": args.mask_sub,
+        "mask_stability": args.mask_stability,
         "pairs": args.pairs,
+        "pair_shapes": args.pair_shapes,
         "road_vs_terrain": args.road_vs_terrain,
         "quadrants": args.quadrants,
         "layer": args.layer,
@@ -434,7 +485,9 @@ def main():
 
     if modes["overview"]:        overview(rows)
     if modes["mask_sub"]:        mask_sub(rows)
+    if modes["mask_stability"]:        mask_stability(rows)
     if modes["pairs"]:           pairs(rows)
+    if modes["pair_shapes"]:           pair_shapes(rows)
     if modes["road_vs_terrain"]: road_vs_terrain(rows)
     if modes["quadrants"]:       quadrants(rows)
     if modes["layer"]:           layer(rows)
