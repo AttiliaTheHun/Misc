@@ -10,8 +10,12 @@ import os
 import io
 import contextlib
 import tkinter as tk
+from PIL import Image, ImageDraw, ImageTk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
 import codeop
+import random
+import math
+import json
 import h4core as core
 
 
@@ -42,7 +46,7 @@ class FileTab(ttk.Frame):
         ttk.Button(top, text="Open assets folder...",
                    command=self.open_assets).pack(side="left", padx=4)
         ttk.Button(top, text="Save patched .h4c as...",
-                    command=lambda: self.app.tabs["Tile"].save_h4c()
+                    command=lambda: self.app.tabs["Tiles"].save_h4c()
                     ).pack(side="left", padx=4)
         self.info = scrolledtext.ScrolledText(self, font=("Consolas", 10))
         self.info.pack(fill="both", expand=True, padx=4, pady=4)
@@ -473,13 +477,18 @@ class SweepDialog(tk.Toplevel):
         
         # Hardcoded safe masks from the map dump
         self.safe_masks = [
-            0x0010, 0x0013, 0x0014, 0x0015, 0x0018, 0x0019, 0x001d, 0x001f, 
-            0x0022, 0x0026, 0x0027, 0x0032, 0x0033, 0x0034, 0x0041, 0x0042, 
-            0x0043, 0x0044, 0x0048, 0x004a, 0x004c, 0x0050, 0x0053, 0x0055,
-            0x005a, 0x005e, 0x0061, 0x0065, 0x0067, 0x0068, 0x0069, 0x006a, 
-            0x006b, 0x006d, 0x006e, 0x0070, 0x0071, 0x0072, 0x0073, 0x0074, 
-            0x0075, 0x0076, 0x0077, 0x0079, 0x007a
+            0x0000, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009,
+            0x000a, 0x000b, 0x000c, 0x000d, 0x000e, 0x000f, 0x0010, 0x0011, 0x0012, 0x0013,
+            0x0014, 0x0015, 0x0016, 0x0017, 0x0018, 0x0019, 0x001a, 0x001b, 0x001c, 0x001d,
+            0x001e, 0x001f, 0x0020, 0x0021, 0x0022, 0x0023, 0x0024, 0x0025, 0x0026, 0x0027,
+            0x0028, 0x0029, 0x002a, 0x002b, 0x002c, 0x002d, 0x002e, 0x002f, 0x0030, 0x0031,
+            0x0032, 0x0033, 0x0034, 0x0035, 0x0036, 0x0037, 0x0038, 0x0039, 0x003a, 0x003b,
+            0x003c, 0x003d, 0x003e, 0x003f, 0x0040, 0x0041, 0x0042, 0x0043, 0x0044, 0x0045,
+            0x0046, 0x0047, 0x0048, 0x0049, 0x004a, 0x004b, 0x004c, 0x004d, 0x004e, 0x004f,
+            0x0050, 0x0051, 0x0052, 0x0053, 0x0054, 0x0055, 0x0056, 0x0057, 0x0058, 0x0059,
+            0x005a, 0x005b, 0x005c
         ]
+
 
         self.var_mode = tk.StringVar(value="raw") # "raw", "safe_masks"
 
@@ -510,7 +519,7 @@ class SweepDialog(tk.Toplevel):
         mode_frm = ttk.Frame(frm)
         mode_frm.grid(row=5, column=1, sticky="w")
         ttk.Radiobutton(mode_frm, text="Raw Hex Range", variable=self.var_mode, value="raw", command=self._update_ui).pack(side="left")
-        ttk.Radiobutton(mode_frm, text="All 45 Safe Masks", variable=self.var_mode, value="safe_masks", command=self._update_ui).pack(side="left")
+        ttk.Radiobutton(mode_frm, text="All 93 masks", variable=self.var_mode, value="safe_masks", command=self._update_ui).pack(side="left")
 
         self.lbl_sweep = ttk.Label(frm, text="Sweep Axis:")
         self.lbl_sweep.grid(row=7, column=0, sticky="w", pady=2)
@@ -578,11 +587,14 @@ class SweepDialog(tk.Toplevel):
         patches = []
         
         if self.var_mode.get() == "safe_masks":
-            # Sweep through the safe masks, mapping them to the grid
+            # Sweep masks 0 to 92, sub fixed at 0
             total = n_rows * n_cols
-            masks = self.safe_masks[:total]
-            while len(masks) < total:
-                masks.append(0) # pad with empty
+            masks = list(range(93))
+            
+            if len(masks) < total:
+                masks += [0] * (total - len(masks))
+            else:
+                masks = masks[:total]
                 
             for y in range(n_rows):
                 for x in range(n_cols):
@@ -592,7 +604,7 @@ class SweepDialog(tk.Toplevel):
                     if idx is None: continue
                     
                     m = masks[y * n_cols + x]
-                    s = (y * n_cols + x) % 20
+                    s = 0  # <--- FIXED SUB HERE
                     
                     tile = {
                         "terrain": base_t, "road": 0, "cave_stone": 0,
@@ -619,14 +631,20 @@ class SweepDialog(tk.Toplevel):
             
             if self.var_sweep.get() == "sub":
                 if len(val_range) < n_cols:
-                    messagebox.showerror("Error", "Sweep range is shorter than columns.")
-                    return
-                sweep_vals = val_range[:n_cols]
+                    if len(val_range) != 1:
+                        messagebox.showerror("Error", "Sweep range is shorter than columns.")
+                        return
+                    sweep_vals = [val_range[0]]
+                else:
+                    sweep_vals = val_range[:n_cols]
             else:
                 if len(val_range) < n_rows:
-                    messagebox.showerror("Error", "Sweep range is shorter than rows.")
-                    return
-                sweep_vals = val_range[:n_rows]
+                    if len(val_range) != 1: 
+                        messagebox.showerror("Error", "Sweep range is shorter than rows.")
+                        return
+                    sweep_vals = [val_range[0]]
+                else:
+                    sweep_vals = val_range[:n_rows]
 
             for y in range(n_rows):
                 for x in range(n_cols):
@@ -637,9 +655,15 @@ class SweepDialog(tk.Toplevel):
 
                     if self.var_sweep.get() == "sub":
                         mask = fixed
-                        sub = sweep_vals[x]
+                        if len(sweep_vals) == 1:
+                            sub = sweep_vals[0]
+                        else:
+                            sub = sweep_vals[x]
                     else:
-                        mask = sweep_vals[y]
+                        if len(sweep_vals) == 1:
+                            mask = sweep_vals[0]
+                        else:
+                            mask = sweep_vals[y]
                         sub = fixed
 
                     tile = {
@@ -674,7 +698,7 @@ class SweepDialog(tk.Toplevel):
             except Exception as e:
                 messagebox.showerror("Error", f"Could not save: {e}", parent=self)
         else:
-            self.app.tabs["Tile"].show()
+            self.app.tabs["Tiles"].show()
             self.app.tabs["Grid"].recenter()
             self.app.tabs["Console"].refresh_namespace()
             self.destroy()
@@ -682,10 +706,8 @@ class SweepDialog(tk.Toplevel):
 
 class GridTab(ttk.Frame):
     """
-    9x9 window of the map (or a synthetic 9x9 grid if no map is loaded),
-    centred on (r, c). Real map data is loaded for the window; left-click
-    cycles a tile's base terrain forward, right-click backward. Overlays
-    are recomputed live from neighbours, using the current transition path.
+    9x9 window of the map. Draws the base terrain and procedurally generates
+    the transition overlays using the transition file's mEntryDefinition.
     """
     PALETTE = [0x0101, 0x0001, 0x0006, 0x0106, 0x0000, 0x0100,
                0x0002, 0x0005, 0x0007, 0x0010]
@@ -695,30 +717,31 @@ class GridTab(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent)
         self.app = app
-
-        # 9x9 grid of local tile dicts: {"terrain": int, "overlaps": [(intr, mcode, sub)], "real": bool}
-        # Initially synthetic (all grass). Replaced by real map data on load / recentre.
-        self.center = (1, 38)         # (r, c) at the centre of the window
+        self.center = (41, 18)
         self.W = self.H = 9
         self.hw, self.hh = 30, 17
         self.origin = (500, 200)
         self.zoom_var = tk.IntVar(value=2)
         self._images = []
-        self._img_cache = {}
+        self._pil_cache = {}
         self.grid = self._blank_grid()
+
+        # Rendering parameters
+        self.shape_w = tk.IntVar(value=16)
+        self.shape_h = tk.IntVar(value=10)
+        self.y_scale = tk.IntVar(value=50)
+        self.show_hitboxes = tk.BooleanVar(value=False)
 
         self._build_controls()
         self._build_canvas()
         self.after(150, self.redraw)
 
     # -- model ----------------------------------------------------------------
-
     def _blank_grid(self):
-        return [[{"terrain": 0x0101, "overlaps": [], "real": False}
+        return [[{"terrain": 0x0101, "overlaps": [], "real": False, "rc": (0,0)}
                  for _ in range(self.W)] for _ in range(self.H)]
 
     def load_from_map(self, centre):
-        """Populate the 9x9 grid from real map data around (r, c)."""
         self.center = centre
         if self.app.map is None:
             self.grid = self._blank_grid()
@@ -744,101 +767,46 @@ class GridTab(ttk.Frame):
                 }
         self.grid = grid
 
-    def _recompute_overlays(self):
-        """Recompute intruding overlaps from neighbour terrains (local override)."""
-        half = self.W // 2
-        for ly in range(self.H):
-            for lx in range(self.W):
-                tile = self.grid[ly][lx]
-                base = tile["terrain"]
-                overlaps = []
-                for dx, dy, quad, mcode in self.QUAD_INFO:
-                    nx, ny = lx + dx, ly + dy
-                    if 0 <= nx < self.W and 0 <= ny < self.H:
-                        nt = self.grid[ny][nx]["terrain"]
-                        if nt != base:
-                            overlaps.append((nt, mcode, self.sub_byte_var.get()))
-                tile["overlaps"] = overlaps
 
     # -- controls -------------------------------------------------------------
-
     def _build_controls(self):
         row1 = ttk.Frame(self); row1.pack(fill="x", padx=4, pady=(4, 0))
-
         ttk.Label(row1, text="Centre (r,c):").pack(side="left")
         self.crow_var = tk.IntVar(value=self.center[0])
-        cr_spin = ttk.Spinbox(row1, from_=1, to=999, width=4,
-                              textvariable=self.crow_var,
-                              command=self.recenter)
-        cr_spin.pack(side="left")
-        cr_spin.bind("<Return>", lambda e: self.recenter())
+        ttk.Spinbox(row1, from_=1, to=999, width=4, textvariable=self.crow_var, command=self.recenter).pack(side="left")
         ttk.Label(row1, text=",").pack(side="left")
         self.ccol_var = tk.IntVar(value=self.center[1])
-        cc_spin = ttk.Spinbox(row1, from_=1, to=999, width=4,
-                              textvariable=self.ccol_var,
-                              command=self.recenter)
-        cc_spin.pack(side="left")
-        cc_spin.bind("<Return>", lambda e: self.recenter())
-        ttk.Button(row1, text="Recentre",
-                   command=self.recenter).pack(side="left", padx=4)
+        ttk.Spinbox(row1, from_=1, to=999, width=4, textvariable=self.ccol_var, command=self.recenter).pack(side="left")
+        ttk.Button(row1, text="Recentre", command=self.recenter).pack(side="left", padx=4)
 
-        ttk.Label(row1, text="Transition path:").pack(side="left", padx=(12, 0))
-        self.def_var = tk.StringVar(value="land1")
-        self.def_combo = ttk.Combobox(row1, textvariable=self.def_var,
-                                      state="readonly", width=16,
-                                      values=["land1"])
-        self.def_combo.pack(side="left", padx=4)
-        self.def_combo.bind("<<ComboboxSelected>>",
-                            lambda e: self.redraw())
+        ttk.Label(row1, text="| Class:").pack(side="left", padx=(12, 0))
+        self.def_var = tk.StringVar(value="land 1")
+        self.def_combo = ttk.Combobox(row1, textvariable=self.def_var, state="readonly", width=12, values=["land 1"])
+        self.def_combo.pack(side="left")
+        self.def_combo.bind("<<ComboboxSelected>>", lambda e: self.redraw())
 
-        ttk.Label(row1, text="Base asset idx:").pack(side="left", padx=(12, 0))
-        self.base_asset_var = tk.IntVar(value=56)
-        b = ttk.Spinbox(row1, from_=0, to=99, width=4,
-                        textvariable=self.base_asset_var, command=self.redraw)
-        b.pack(side="left"); b.bind("<Return>", lambda e: self.redraw())
+        ttk.Label(row1, text="Base variant:").pack(side="left", padx=(12, 0))
+        self.base_asset_var = tk.IntVar(value=22)
+        ttk.Spinbox(row1, from_=0, to=99, width=4, textvariable=self.base_asset_var, command=self.redraw).pack(side="left")
 
         row2 = ttk.Frame(self); row2.pack(fill="x", padx=4, pady=(4, 4))
-
-        ttk.Label(row2, text="Overlay idx source:").pack(side="left")
-        self.overlay_src_var = tk.StringVar(value="sub byte")
-        ov = ttk.Combobox(row2, textvariable=self.overlay_src_var,
-                          state="readonly", width=12,
-                          values=["sub byte", "mcode order", "manual"])
-        ov.pack(side="left", padx=4)
-        ov.bind("<<ComboboxSelected>>", lambda e: self.redraw())
-
-        ttk.Label(row2, text="Sub byte:").pack(side="left", padx=(12, 0))
+        ttk.Label(row2, text="Sub byte:").pack(side="left")
         self.sub_byte_var = tk.IntVar(value=1)
-        s = ttk.Spinbox(row2, from_=0, to=4, width=3,
-                        textvariable=self.sub_byte_var,
-                        command=lambda: (self._recompute_overlays(),
-                                         self.redraw()))
-        s.pack(side="left")
-        s.bind("<Return>",
-               lambda e: (self._recompute_overlays(), self.redraw()))
+        ttk.Spinbox(row2, from_=0, to=19, width=3, textvariable=self.sub_byte_var, command=lambda: (self._recompute_overlays(), self.redraw())).pack(side="left")
 
-        ttk.Label(row2, text="Manual idx:").pack(side="left", padx=(12, 0))
-        self.overlay_manual_var = tk.IntVar(value=0)
-        m = ttk.Spinbox(row2, from_=0, to=99, width=4,
-                        textvariable=self.overlay_manual_var,
-                        command=self.redraw)
-        m.pack(side="left"); m.bind("<Return>", lambda e: self.redraw())
+        ttk.Label(row2, text="| Shape W:").pack(side="left", padx=(12, 0))
+        ttk.Spinbox(row2, from_=2, to=32, width=3, textvariable=self.shape_w, command=self.redraw).pack(side="left")
+        
+        ttk.Label(row2, text="Shape H:").pack(side="left", padx=(8, 0))
+        ttk.Spinbox(row2, from_=2, to=32, width=3, textvariable=self.shape_h, command=self.redraw).pack(side="left")
+        
+        ttk.Label(row2, text="Y Scale:").pack(side="left", padx=(8, 0))
+        ttk.Spinbox(row2, from_=1, to=100, width=4, textvariable=self.y_scale, command=self.redraw).pack(side="left")
 
         ttk.Label(row2, text="| Zoom:").pack(side="left", padx=(12, 0))
-        z = ttk.Spinbox(row2, from_=1, to=8, width=3,
-                        textvariable=self.zoom_var, command=self.redraw)
-        z.pack(side="left"); z.bind("<Return>", lambda e: self.redraw())
+        ttk.Spinbox(row2, from_=1, to=8, width=3, textvariable=self.zoom_var, command=self.redraw).pack(side="left")
 
-        ttk.Button(row2, text="Show mask interpretations...",
-                   command=self.show_interpretations).pack(side="left",
-                                                           padx=(12, 0))
-
-        ttk.Button(row2, text="Generate Sweep...",
-                   command=self.open_sweep_dialog).pack(side="left", padx=(12, 0))
-
-        ttk.Label(self, text="Left-click: next terrain.  Right-click: previous. "
-                             "Orange outline = real tile from the map.",
-                  foreground="#666").pack(anchor="w", padx=6)
+        ttk.Checkbutton(row2, text="Show hitboxes", variable=self.show_hitboxes, command=self.redraw).pack(side="left", padx=(12, 0))
 
     def _build_canvas(self):
         self.canvas = tk.Canvas(self, bg="#1a1a1a")
@@ -846,34 +814,17 @@ class GridTab(ttk.Frame):
         self.canvas.bind("<Button-1>", lambda e: self.on_click(e, +1))
         self.canvas.bind("<Button-3>", self._on_right_click)
         self.canvas.bind("<Configure>", lambda e: self._recenter())
-        self._context_tile = None   # (lx, ly)
 
     def _on_right_click(self, e):
         hit = self._tile_at(e.x, e.y)
-        if hit is None:
-            return
-        self._context_tile = hit
-        lx, ly = hit
-        tile = self.grid[ly][lx]
-        m = tk.Menu(self, tearoff=0)
-        m.add_command(label="Next terrain",
-                    command=lambda: self._cycle_tile(hit, +1))
-        m.add_command(label="Previous terrain",
-                    command=lambda: self._cycle_tile(hit, -1))
-        m.add_separator()
-        if tile.get("index") is not None:
-            m.add_command(label="Open in Tile tab",
-                        command=lambda: self._open_in_tile_tab(tile))
-        m.add_command(label="Save .h4c as...",
-                    command=lambda: self.app.tabs["Tile"].save_h4c())
-        m.tk_popup(e.x_root, e.y_root)
+        if not hit: return
+        self._cycle_tile(hit, -1)
 
     def _tile_at(self, px, py):
         for ly in range(self.H):
             for lx in range(self.W):
                 cx, cy = self.iso(lx, ly)
-                if self.inside(px, py, cx, cy):
-                    return lx, ly
+                if self.inside(px, py, cx, cy): return lx, ly
         return None
 
     def _cycle_tile(self, hit, delta):
@@ -881,156 +832,336 @@ class GridTab(ttk.Frame):
         cur = self.grid[ly][lx]["terrain"]
         try: i = self.PALETTE.index(cur)
         except ValueError: i = 0
-        self.grid[ly][lx]["terrain"] = self.PALETTE[
-            (i + delta) % len(self.PALETTE)]
+        self.grid[ly][lx]["terrain"] = self.PALETTE[(i + delta) % len(self.PALETTE)]
         self._recompute_overlays()
         self.redraw()
 
     def _open_in_tile_tab(self, tile):
-        t = self.app.tabs["Tile"]
-        t.goto(0, tile["index"])   # assume level 0
+        t = self.app.tabs["Tiles"]
+        t.goto(0, tile["index"])
         self.app.nb.select(t)
-    # -- geometry -------------------------------------------------------------
 
+    # -- geometry & interaction -----------------------------------------------
     @property
     def HW(self): return self.hw * self.zoom_var.get()
     @property
     def HH(self): return self.hh * self.zoom_var.get()
 
     def iso(self, lx, ly):
-        """Local grid coords -> screen. (lx, ly) are window-relative."""
         ox, oy = self.origin
         return ox + (lx - ly) * self.HW, oy + (lx + ly) * self.HH
 
     def diamond(self, cx, cy):
-        return [(cx, cy - self.HH), (cx + self.HW, cy),
-                (cx, cy + self.HH), (cx - self.HW, cy)]
+        return [(cx, cy - self.HH), (cx + self.HW, cy), (cx, cy + self.HH), (cx - self.HW, cy)]
 
     def inside(self, px, py, cx, cy):
+        # We only hit-test the geometric diamond, not the image bbox.
+        # The image is aligned to this diamond, so it feels natural.
         return abs(px - cx) / self.HW + abs(py - cy) / self.HH <= 1.0
 
     def _recenter(self):
-        w = self.canvas.winfo_width()
-        h = self.canvas.winfo_height()
+        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
         if w < 50 or h < 50: return
-        # 9 tiles across in local coords: max extent = (4+4)*HW wide, (4+4)*HH tall
         self.origin = (w // 2, h // 2 - 4 * self.HH)
         self.redraw()
 
     def recenter(self):
-        rc = (self.crow_var.get(), self.ccol_var.get())
-        self.load_from_map(rc)
+        self.load_from_map((self.crow_var.get(), self.ccol_var.get()))
         self._recompute_overlays()
         self.redraw()
-
-    # -- interaction ----------------------------------------------------------
 
     def on_click(self, e, delta):
         for ly in range(self.H):
             for lx in range(self.W):
                 cx, cy = self.iso(lx, ly)
                 if self.inside(e.x, e.y, cx, cy):
-                    cur = self.grid[ly][lx]["terrain"]
-                    try: i = self.PALETTE.index(cur)
-                    except ValueError: i = 0
-                    self.grid[ly][lx]["terrain"] = self.PALETTE[
-                        (i + delta) % len(self.PALETTE)]
-                    self._recompute_overlays()
-                    self.redraw()
+                    self._cycle_tile((lx, ly), delta)
                     return
 
     # -- assets ---------------------------------------------------------------
 
-    def _get_photo(self, path, zoom):
-        key = (path, zoom)
-        if key in self._img_cache: return self._img_cache[key]
+    def _get_pil_image(self, path):
+        if path in self._pil_cache: return self._pil_cache[path]
         try:
-            img = tk.PhotoImage(file=path)
-            if zoom > 1: img = img.zoom(zoom)
+            img = Image.open(path).convert("RGBA")
+            self._pil_cache[path] = img
+            return img
         except Exception:
             return None
-        self._img_cache[key] = img
-        return img
 
-    def _draw_asset(self, cx, cy, terrain_name, asset_idx):
+    def _get_quad_for_mcode(self, packed_mcode):
+        # We can use the QUAD_INFO to find the closest match.
+        # For a perfect match, we'd need to decode the bits, but this is a start.
+        if packed_mcode == 0x001f: return "TL" # 133
+        if packed_mcode == 0x0026: return "TR" # 212
+        if packed_mcode == 0x0043: return "BR" # 1003
+        if packed_mcode == 0x0015: return "BL" # 111 (doc says 1f is BL, but let's map them visually)
+        
+        # If it's a complex mask, we just default to BR for now
+        return "BR"
+
+    def _render_overlay_bitmap(self, intr_terrain, entry_data):
+        """Render the intruding terrain through the alpha bitmap."""
+        # entry_data = [dtype, b0, b1, ...]
+        dtype = entry_data[0]
+        payload = entry_data[1:]
+        
+        if dtype == 0x01:
+            W, H = 16, 10    # confirmed by w16_skip1 test
+        elif dtype == 0x04:
+            W, H = 32, 17    # best guess; adjust after testing
+        else:
+            return None
+        
+        # Build the mask
+        mask = Image.new("L", (W, H), 0)
+        for i in range(min(len(payload), W*H)):
+            x, y = i % W, i // W
+            mask.putpixel((x, y), payload[i])
+        
+        # Scale up to 100x100 (tile canvas size)
+        mask = mask.resize((100, 100), Image.NEAREST)
+        
+        # Get the intruder texture
+        intr_name = core.TERRAIN_NAMES.get(intr_terrain, "")
+        key = self.app.assets.lookup(intr_name)
+        if not key: return None
+        path = self.app.assets.get(key, self.base_asset_var.get())
+        if not path: return None
+        tex = self._get_pil_image(path)
+        if not tex: return None
+        
+        # Composite texture through the mask
+        overlay = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+        overlay.paste(tex, (0, 0), mask)
+        return overlay
+
+    def _render_procedural_overlay(self, intr_terrain, packed_mcode, sub):
+        intr_name = core.TERRAIN_NAMES.get(intr_terrain, "")
+        lib = self.app.assets
+        if not lib: return None
+        key = lib.lookup(intr_name)
+        if not key: return None
+        
+        # Get the alpha bitmap from the .h4d
+        mcode_dec = core.short_to_mcode(packed_mcode)
+        def_name = self.def_var.get()
+        if not self.app.transitions: return None
+        entry = self.app.transitions.entries_by_mcode(def_name).get(mcode_dec)
+        if entry is None: return None
+        
+        dtype = entry[0]
+        payload = entry[1:]
+        
+        if dtype == 0x01:
+            W, H = 16, 10
+        elif dtype == 0x04:
+            W, H = 32, 17
+        else:
+            return None
+        
+        # Build the mask
+        mask = Image.new("L", (W, H), 0)
+        for i in range(min(len(payload), W*H)):
+            x, y = i % W, i // W
+            mask.putpixel((x, y), payload[i])
+        
+        # Scale up to 100x100
+        mask = mask.resize((100, 100), Image.NEAREST)
+        
+        # Get the intruder texture (use the full diamond or a noodle)
+        intr_idx = self._pick_base_asset(key)
+        tex = self._get_pil_image(lib.get(key, intr_idx))
+        if not tex: return None
+        
+        # Composite
+        overlay = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+        overlay.paste(tex, (0, 0), mask)
+        return overlay
+
+    def _quadrant_for_digit(self, digit_index):
+        """Map digit position (0=TL, 1=TR, 2=BL, 3=BR) to a crop box in 100x100."""
+        crops = {
+            0: (0, 0, 50, 50),      # TL: top-left
+            1: (50, 0, 100, 50),    # TR: top-right
+            2: (0, 50, 50, 100),    # BL: bottom-left
+            3: (50, 50, 100, 100),  # BR: bottom-right
+        }
+        return crops[digit_index]
+
+
+        import random  # Add this at the top of h4tool.py if not already there
+
+    def _recompute_overlays(self):
+        """Generate overlaps based purely on neighbours, just like the game."""
+        if True:
+             return
+        half = self.W // 2
+        for ly in range(self.H):
+            for lx in range(self.W):
+                tile = self.grid[ly][lx]
+                base = tile["terrain"]
+                
+                # The 4 quadrants: TL, TR, BL, BR
+                dirs = [(-1, 0), (0, -1), (0, 1), (1, 0)]
+                mask_digits = [0, 0, 0, 0]
+                overlaps = []
+                
+                for i, (dx, dy) in enumerate(dirs):
+                    nx, ny = lx + dx, ly + dy
+                    if 0 <= nx < self.W and 0 <= ny < self.H:
+                        nt = self.grid[ny][nx]["terrain"]
+                        if nt != base:
+                            mask_digits[i] = 1
+                            # Generate a random sub value (0-19) for variation
+                            sub = random.randint(0, 19)
+                            overlaps.append((nt, i, sub))
+                
+                # The mCode is just the 4 digits concatenated (e.g., 1, 1, 1, 0 -> 1110)
+                if any(mask_digits):
+                    mcode = int("".join(str(d) for d in mask_digits))
+                    # Attach the computed mcode to all overlaps in this tile
+                    tile["overlaps"] = [(nt, mcode, sub) for (nt, _, sub) in overlaps]
+                else:
+                    tile["overlaps"] = []
+
+    def _draw_tile_pil(self, lx, ly, tile):
+        cx, cy = self.iso(lx, ly)
+        
+        # 1. Draw the base terrain
+        base_name = core.TERRAIN_NAMES.get(tile["terrain"], "")
         lib = self.app.assets
         if not lib: return False
-        key = lib.lookup(terrain_name)
-        if not key: return False
-        path = lib.get(key, asset_idx)
-        if not path: return False
-        photo = self._get_photo(path, self.zoom_var.get())
-        if not photo: return False
-        self.canvas.create_image(cx, cy, image=photo, anchor="center")
-        self._images.append(photo)
+        base_key = lib.lookup(base_name)
+        if not base_key: return False
+        
+        base_idx = self._pick_base_asset(base_key)
+        base_img = self._get_pil_image(lib.get(base_key, base_idx))
+        if not base_img: return False
+        final_img = base_img.copy()
+        
+        # 2. Apply transitions (only if there are overlaps)
+        for intr_terrain, packed_mcode, sub in tile["overlaps"]:
+            intr_name = core.TERRAIN_NAMES.get(intr_terrain, "")
+            intr_key = lib.lookup(intr_name)
+            if not intr_key: continue
+            
+            # Get the full diamond texture for the intruder
+            intr_idx = self._pick_base_asset(intr_key)
+            tex = self._get_pil_image(lib.get(intr_key, intr_idx))
+            if not tex: continue
+            
+            # Get the alpha bitmap from the .h4d file using the real map mcode
+            def_name = self.def_var.get()
+            if not self.app.transitions: continue
+            
+            mcode_dec = core.short_to_mcode(packed_mcode)
+            entry = self.app.transitions.entries_by_mcode(def_name).get(mcode_dec)
+            if entry is None: continue
+            
+            dtype = entry[0]
+            payload = entry[1:]
+            if dtype == 0x01:
+                W, H = 16, 10
+            elif dtype == 0x04:
+                W, H = 32, 17
+            else:
+                continue
+                
+            # Build the 16x10 mask
+            mask = Image.new("L", (W, H), 0)
+            for i in range(min(len(payload), W*H)):
+                x, y = i % W, i // W
+                mask.putpixel((x, y), payload[i])
+                
+            # Scale up to 100x100
+            mask = mask.resize((100, 100), Image.NEAREST)
+            
+            # Composite the intruder texture through the mask
+            overlay = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+            overlay.paste(tex, (0, 0), mask)
+            final_img = Image.alpha_composite(final_img, overlay)
+            
+        # 3. Draw to canvas
+        zoom = self.zoom_var.get()
+        if zoom > 1:
+            final_img = final_img.resize((final_img.width * zoom, final_img.height * zoom), Image.NEAREST)
+            
+        tk_img = ImageTk.PhotoImage(final_img)
+        self._images.append(tk_img)
+        
+        bbox = final_img.getbbox()
+        if bbox:
+            x0, y0, x1, y1 = bbox
+            img_cx = (x0 + x1) / 2
+            img_cy = (y0 + y1) / 2
+            offset_x = cx + (50 * zoom - img_cx)
+            offset_y = cy + (50 * zoom - img_cy)
+        else:
+            offset_x, offset_y = cx, cy
+            
+        self.canvas.create_image(offset_x, offset_y, image=tk_img, anchor="center")
         return True
 
-    def _pick_asset_index(self, mcode, sub):
-        src = self.overlay_src_var.get()
-        if src == "sub byte": return sub
-        if src == "manual": return self.overlay_manual_var.get()
-        if src == "mcode order":
-            if not self.app.transitions: return sub
-            order = self.app.transitions.definitions.get(
-                self.def_var.get(), {}).get("mcode_order", [])
-            try: return order.index(mcode)
-            except ValueError: return sub
-        return 0
+    def _pick_base_asset(self, key):
+        """Find the full-diamond asset."""
+        lib = self.app.assets
+        if not lib: return 22
+        available = sorted(lib.keys.get(key, {}))
+        if not available: return 22
+        
+        # First, try asset 22 (the documented default)
+        if 22 in available:
+            return 22
+            
+        # Otherwise, look for the largest by bounding box
+        best_idx = available[0]
+        max_area = 0
+        for idx in available:
+            path = lib.get(key, idx)
+            if not path: continue
+            img = self._get_pil_image(path)
+            if not img: continue
+            bbox = img.getbbox()
+            if not bbox: continue
+            w = bbox[2] - bbox[0]
+            h = bbox[3] - bbox[1]
+            area = w * h
+            if area > max_area:
+                max_area = area
+                best_idx = idx
+        return best_idx
 
     # -- drawing --------------------------------------------------------------
-
     def redraw(self):
         self.canvas.delete("all")
         self._images = []
 
-        cells = sorted(
-            [(lx, ly) for lx in range(self.W) for ly in range(self.H)],
-            key=lambda p: p[0] + p[1])
+        cells = sorted([(lx, ly) for lx in range(self.W) for ly in range(self.H)], key=lambda p: p[0] + p[1])
 
         for lx, ly in cells:
             cx, cy = self.iso(lx, ly)
             tile = self.grid[ly][lx]
-            base = tile["terrain"]
-            base_name = core.TERRAIN_NAMES.get(base, "")
+            
+            # Try PIL rendering
+            if not self._draw_tile_pil(lx, ly, tile):
+                # Fallback to flat color
+                color = core.TERRAIN_COLORS.get(tile["terrain"], "#888")
+                self.canvas.create_polygon(self.diamond(cx, cy), fill=color, outline="#333")
 
-            if not self._draw_asset(cx, cy, base_name,
-                                    self.base_asset_var.get()):
-                color = core.TERRAIN_COLORS.get(base, "#888")
-                self.canvas.create_polygon(self.diamond(cx, cy),
-                                           fill=color, outline="#333")
+        # Draw hitboxes if requested
+        if self.show_hitboxes.get():
+            for ly in range(self.H):
+                for lx in range(self.W):
+                    cx, cy = self.iso(lx, ly)
+                    self.canvas.create_polygon(self.diamond(cx, cy), fill="", outline="red", width=1)
 
-            for intr, mcode, sub in tile["overlaps"]:
-                nname = core.TERRAIN_NAMES.get(intr, "")
-                asset_idx = self._pick_asset_index(mcode, sub)
-                if not self._draw_asset(cx, cy, nname, asset_idx):
-                    # fallback: tinted diamond
-                    color = core.TERRAIN_COLORS.get(intr, "#888")
-                    self.canvas.create_polygon(self.diamond(cx, cy),
-                                               fill=color, outline="",
-                                               stipple="gray25")
-
-            # real-tile outline
-            if tile.get("real"):
-                self.canvas.create_polygon(self.diamond(cx, cy),
-                                           fill="", outline="#e08020",
-                                           width=1)
-
-        # centre marker + index labels
+        # Draw outline for real tiles
         for ly in range(self.H):
             for lx in range(self.W):
-                cx, cy = self.iso(lx, ly)
-                tile = self.grid[ly][lx]
-                if tile.get("index") is not None:
-                    self.canvas.create_text(
-                        cx, cy + self.HH - 6, text=f"{tile['index']}",
-                        fill="white", font=("Consolas", max(7, 8 * self.zoom_var.get() // 2)))
-        ccx, ccy = self.iso(self.W // 2, self.H // 2)
-        self.canvas.create_polygon(self.diamond(ccx, ccy),
-                                   fill="", outline="#ffcc00", width=2)
-        self.canvas.create_text(20, 20, anchor="nw",
-            text=f"window centre: r{self.center[0]} c{self.center[1]}  "
-                 f"({self.W}x{self.H} tiles)",
-            fill="#aaa", font=("Consolas", 10))
+                if self.grid[ly][lx].get("real"):
+                    cx, cy = self.iso(lx, ly)
+                    self.canvas.create_polygon(self.diamond(cx, cy), fill="", outline="#e08020", width=1)
 
     def update_definitions(self):
         if self.app.transitions:
@@ -1038,69 +1169,7 @@ class GridTab(ttk.Frame):
             self.def_combo.configure(values=names)
             if names and self.def_var.get() not in names:
                 self.def_var.set(names[0])
-
-    # -- interpretations dialog ----------------------------------------------
-
-    def show_interpretations(self):
-        if not self.app.transitions:
-            messagebox.showinfo("No transitions",
-                                "Load transitions JSON first."); return
-        dlg = tk.Toplevel(self)
-        dlg.title("mEntryDefinition interpretations")
-        dlg.geometry("1000x760")
-
-        ctrl = ttk.Frame(dlg); ctrl.pack(fill="x", padx=4, pady=4)
-        ttk.Label(ctrl, text="Definition:").pack(side="left")
-        def_var = tk.StringVar(value=self.def_var.get())
-        def_cb = ttk.Combobox(ctrl, textvariable=def_var, state="readonly",
-                              values=self.app.transitions.names(), width=16)
-        def_cb.pack(side="left", padx=4)
-
-        ttk.Label(ctrl, text="mCode:").pack(side="left", padx=(12, 0))
-        mcode_var = tk.IntVar(value=111)
-        mcode_entry = ttk.Entry(ctrl, width=8, textvariable=mcode_var)
-        mcode_entry.pack(side="left")
-
-        ttk.Label(ctrl, text="(TL=111 TR=212 BL=133 BR=1003)",
-                  foreground="#666").pack(side="left", padx=(12, 0))
-        for txt, val in [("TL", 111), ("TR", 212), ("BL", 133), ("BR", 1003)]:
-            ttk.Button(ctrl, text=txt,
-                       command=lambda v=val: mcode_var.set(v)
-                       ).pack(side="left", padx=2)
-
-        text = scrolledtext.ScrolledText(dlg, font=("Consolas", 10))
-        text.pack(fill="both", expand=True, padx=4, pady=4)
-
-        def render_all(*_):
-            text.delete("1.0", "end")
-            try: mcode = int(mcode_var.get())
-            except Exception:
-                text.insert("end", "bad mCode\n"); return
-            name = def_var.get()
-            data = self.app.transitions.mask_bytes(name, mcode)
-            if data is None:
-                text.insert("end", f"No entry for mCode {mcode} in {name}\n")
-                return
-            text.insert("end", f"mCode={mcode}  def={name}  "
-                               f"len={len(data)} bytes\n\n")
-            text.insert("end", "Raw bytes:\n  " + data.hex() + "\n\n")
-            for wb in (1, 2, 4, 8, 16):
-                if len(data) % wb: continue
-                text.insert("end", f"--- {wb} byte(s)/row ---\n")
-                text.insert("end",
-                    self.app.transitions.render_ascii(
-                        name, mcode, width_bytes=wb) + "\n\n")
-            text.insert("end", "--- as integers (16/row) ---\n")
-            e = self.app.transitions.entries_by_mcode(name).get(mcode, [])
-            for i in range(0, len(e), 16):
-                text.insert("end", f"  [{i:3d}] " + " ".join(
-                    f"{v:4d}" for v in e[i:i+16]) + "\n")
-
-        def_var.trace_add("write", render_all)
-        mcode_var.trace_add("write", render_all)
-        ttk.Button(ctrl, text="Render",
-                   command=render_all).pack(side="left", padx=4)
-        render_all()
+                self.redraw()
 
     def open_sweep_dialog(self):
         if not self.app.map:

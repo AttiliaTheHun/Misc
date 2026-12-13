@@ -52,13 +52,105 @@ TERRAIN_ALIAS = {
     "ice river": "river.ice.1",      
     "magic plains": "magic.all",
     "field of life": "magic.life",  
-#    "enchanted stone":,
+    "enchanted stone": "magic.order",
     "cursed ground": "magic.death.1",  
     "scorched earth": "magic.chaos.1",
-    "magic garden": "magic.nature.1",   
-    "field of glory": "magic.order",
+    "magic garden": "magic.nature.1"   
+#    "field of glory": 
 }
 
+TERRAIN_CATEGORY = {
+    # category 0: water
+    0x00: 0,  # water, shallow
+    0x09: 0,  # water river
+    0x0B: 0,  # ice river (or 5=snow? try 0 first)
+    
+    # category 1: grass
+    0x01: 1,  # grass, dry
+    0x05: 1,  # grass, lush
+    0x0C: 1,  # magic plains
+    0x0D: 1,  # field of life
+    0x11: 1,  # magic garden
+    0x12: 1,  # field of glory
+    
+    # category 2: rough
+    0x02: 2,  # rough, rocky
+    0x06: 2,  # rough, sun-baked
+    0x0E: 2,  # enchanted stone
+    0x0F: 2,  # cursed ground
+    
+    # category 3: sand
+    0x06: 3,  # sand, beach (conflict with rough - adjust)
+    0x07: 3,  # sand, desert
+    
+    # category 4: volcanic
+    0x04: 4,  # volcanic, hot
+    0x14: 4,  # volcanic, cool
+    0x0A: 4,  # lava river
+    
+    # category 5: snow
+    0x03: 5,  # snow
+    0x15: 5,  # ice
+    
+    # category 6: swamp
+    0x08: 6,  # swamp, deep
+    0x18: 6,  # swamp, shallow
+    
+    # category 7: dirt
+    0x0D: 7,  # dirt (conflict - adjust)
+    0x0F: 7,  # dirt, mossy
+    0x10: 7,  # scorched earth
+    
+    # category 8: subterranean
+    0x11: 8,  # subterranean, dirt
+    0x12: 8,  # subterranean, rock
+}
+
+def terrain_family(terrain_code):
+    """Extract the 5-bit family from a 16-bit terrain code."""
+    return (terrain_code >> 8) & 0x1F
+
+FAMILY_TO_CATEGORY = {
+    0x00: 0,  # water
+    0x01: 1,  # grass
+    0x02: 2,  # rough
+    0x03: 6,  # swamp -> cat 6? (or 3, test)
+    0x04: 4,  # volcanic
+    0x05: 5,  # snow
+    0x06: 3,  # sand
+    0x07: 7,  # dirt
+    0x08: 8,  # subterranean
+    0x09: 0,  # water river
+    0x0A: 4,  # lava river -> volcanic
+    0x0B: 5,  # ice river -> snow (or 0=water)
+    0x0C: 1,  # magic plains -> grass
+    0x0D: 1,  # field of life -> grass
+    0x0E: 2,  # enchanted stone -> rough
+    0x0F: 2,  # cursed ground -> rough
+    0x10: 7,  # scorched earth -> dirt
+    0x11: 1,  # magic garden -> grass
+    0x12: 1,  # field of glory -> grass
+}
+
+def terrain_category(terrain_code):
+    fam = terrain_family(terrain_code)
+    return FAMILY_TO_CATEGORY.get(fam, 1)  # default to grass
+
+PAIR_TO_CLASS = {
+    # (base_cat, intr_cat): class_name
+    (1, 1): "land 1",  # grass -> grass (same category, use land 1)
+    (1, 0): "land_to_water 1",  # grass base, water intruder
+    (0, 1): "water_to_land 1",  # water base, grass intruder
+    (7, 7): "road 1",
+    # ... add more as you test
+}
+
+def pick_class(base_cat, intr_cat):
+    key = (base_cat, intr_cat)
+    if key in PAIR_TO_CLASS:
+        return PAIR_TO_CLASS[key]
+    # Default: use "land 1" as fallback
+    return "land 1"
 
 # ---------------------------------------------------------------- terrain tables
 
